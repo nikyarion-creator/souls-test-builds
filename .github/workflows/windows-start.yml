@@ -1,0 +1,44 @@
+name: windows-start
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  start:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch the 0.9 build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.9 -R $env:GITHUB_REPOSITORY -p "SoulsTest-0.9-windows.zip"
+          Expand-Archive SoulsTest-0.9-windows.zip -DestinationPath game
+      - name: Start, update, start again
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path game/SoulsTest.exe).Path
+          $user = "$env:APPDATA\Godot\app_userdata\Souls Test"
+          function Run($n) {
+            Write-Host "===== start $n"
+            $log = "$PWD\start$n.log"
+            Start-Process $exe -ArgumentList "--headless", "--log-file", "`"$log`""
+            # The updated game restarts itself: processes are watched by name.
+            for ($i = 0; $i -lt 120; $i++) {
+              Start-Sleep 1
+              if (-not (Get-Process SoulsTest -ErrorAction SilentlyContinue)) { break }
+            }
+            $left = @(Get-Process SoulsTest -ErrorAction SilentlyContinue)
+            Write-Host "after $($i) s, processes alive: $($left.Count)"
+            $left | Stop-Process -Force
+            Start-Sleep 2
+            Write-Host "--- log $n"
+            if (Test-Path $log) { Get-Content $log }
+            Write-Host "--- engine logs"
+            Get-ChildItem "$user\logs" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "## $($_.Name)"; Get-Content $_.FullName }
+            Write-Host "--- user folder"
+            if (Test-Path $user) { Get-ChildItem $user -Recurse | ForEach-Object { "$($_.Length)`t$($_.FullName.Substring($user.Length))" } } else { Write-Host "none" }
+          }
+          Run 1
+          Run 2
